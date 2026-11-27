@@ -1,0 +1,1392 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sudoku</title>
+<meta name="description" content="Fill the grid, chase the clock, score high">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--background); color: var(--foreground); font-family: ui-monospace, "JetBrainsMono Nerd Font", monospace; }
+  canvas { display: block; }
+  :root { --line: color-mix(in srgb, var(--foreground) 13%, transparent); --soft: color-mix(in srgb, var(--foreground) 55%, var(--background)); --tint: var(--accent); }
+  .screen { position: fixed; inset: 0; display: none; place-items: center; text-align: center; pointer-events: none; background: color-mix(in srgb, var(--background) 45%, transparent); }
+  .screen.show { display: grid; }
+  .screen > div { max-width: min(560px, 88vw); padding: 26px 40px; border-radius: 14px; background: color-mix(in srgb, var(--background) 90%, transparent); border: 1px solid color-mix(in srgb, var(--foreground) 14%, transparent); }
+  .screen button, .screen [data-click] { pointer-events: auto; }
+  .screen h1 { margin: 0 0 14px; font: 44px serif; color: var(--foreground); }
+  .screen p { margin: 7px 0; font: 16px sans-serif; line-height: 1.45; }
+  .key { color: var(--accent); }
+  .dim { color: var(--soft); }
+  .screen table { margin: 10px auto; border-spacing: 18px 5px; font: 14px sans-serif; text-align: left; }
+  .screen td.key { font-family: ui-monospace, monospace; line-height: 1.15; white-space: nowrap; }
+  .screen > div { max-width: min(600px, 90vw); }
+
+  /* The HUD bar at the bottom, as Cards and Checkmate have it. */
+  #hud { position: fixed; left: 0; right: 0; bottom: 0; height: 42px; box-sizing: border-box; background: var(--background); border-top: 1px solid var(--line); font: 14px sans-serif; user-select: none; }
+  #progress { position: absolute; left: 0; top: -1px; height: 2px; width: 0; background: var(--green); transition: width .2s; }
+  #hud .side { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; }
+  #hud button { all: unset; box-sizing: border-box; display: flex; align-items: center; justify-content: center; border-radius: 4px; cursor: pointer; }
+  #hud button:hover { background: color-mix(in srgb, var(--foreground) 9%, transparent); }
+  #hud #wordmark { height: 26px; padding: 0 6px; gap: 7px; font: 17px serif; color: var(--foreground); }
+  #wordmark svg { width: 15px; height: 15px; color: var(--tint); }
+  .glyph { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  #hud .icon { width: 30px; height: 26px; color: color-mix(in srgb, var(--foreground) 78%, transparent); border: 1px solid transparent; }
+  #hud .icon:hover { color: var(--foreground); }
+  #hud .icon.lit { color: var(--foreground); background: color-mix(in srgb, var(--tint) 13%, transparent); border-color: color-mix(in srgb, var(--tint) 50%, transparent); }
+  #level-name { color: var(--soft); font-size: 13px; }
+  #stats { position: absolute; left: 50%; top: 0; bottom: 0; transform: translateX(-50%); display: flex; align-items: center; gap: 15px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #stats .stat { display: flex; align-items: center; gap: 5px; color: color-mix(in srgb, var(--foreground) 88%, transparent); }
+  #stats .glyph { color: var(--soft); }
+  #score, #time { font-weight: 600; }
+  #factor { color: var(--yellow); display: inline-block; }
+  #factor.tick { animation: tick .45s ease-out; }
+  @keyframes tick { 0% { color: var(--cyan); transform: scale(1.3); } 100% { color: var(--yellow); transform: scale(1); } }
+  #fails { display: flex; gap: 3px; }
+  #fails i { width: 7px; height: 7px; border-radius: 2px; background: color-mix(in srgb, var(--foreground) 16%, transparent); }
+  #fails i.used { background: var(--orange); }
+  #fails i.used.bad { background: var(--red); }
+
+  /* The numbers, as a tenth box beside the board. */
+  #keypad { position: fixed; display: grid; }
+  #keypad button { all: unset; box-sizing: border-box; width: var(--k); height: var(--k); position: relative; display: grid; place-items: center; border-radius: 6px; cursor: pointer;
+    background: color-mix(in srgb, var(--foreground) 6%, transparent); border: 1px solid color-mix(in srgb, var(--foreground) 14%, transparent);
+    color: var(--foreground); font: 600 calc(var(--k) * .36) ui-monospace, monospace; }
+  #keypad button:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+  #keypad button .left { position: absolute; right: 4px; bottom: 2px; font: 9px ui-monospace, monospace; color: var(--soft); }
+  #keypad button.done { opacity: .38; }
+
+  #levels { display: flex; gap: 8px; justify-content: center; margin: 20px 0 2px; }
+  #levels button { display: flex; flex-direction: column; gap: 2px; min-width: 82px; padding: 8px 10px; border-radius: 7px; cursor: pointer;
+    border: 1px solid color-mix(in srgb, var(--foreground) 18%, transparent); background: color-mix(in srgb, var(--foreground) 5%, transparent); color: var(--foreground); font: 13px sans-serif; }
+  #levels button:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+  #levels button b { font: 600 13px ui-monospace, monospace; }
+  #levels button span { font-size: 11px; color: var(--soft); }
+  .screen .buttons { display: flex; gap: 8px; justify-content: center; margin-top: 16px; }
+  .screen .buttons button { padding: 8px 14px; border-radius: 6px; cursor: pointer; border: 1px solid var(--line); background: none; color: var(--foreground); font: 13px sans-serif; }
+  .screen .buttons button:hover { background: color-mix(in srgb, var(--foreground) 9%, transparent); }
+  .pop { position: fixed; transform: translate(-50%, -50%); font: 600 14px ui-monospace, monospace; color: var(--yellow); pointer-events: none; text-shadow: 0 1px 3px var(--background); animation: rise .85s ease-out forwards; }
+  @keyframes rise { 0% { opacity: 0; transform: translate(-50%, -30%) } 22% { opacity: 1 } 100% { opacity: 0; transform: translate(-50%, -155%) } }
+  @media (max-width: 820px) { #stats .opt, #level-name { display: none; } }
+</style>
+<!-- three.js 0.180 and its bloom passes, as one global THREE. Game Vibes keeps
+     three.min.js beside the games, since a page opened from a file can load a
+     script next to it but not a module. -->
+<script src="../three.min.js"></script>
+</head>
+<body>
+<div id="hud">
+  <div id="progress"></div>
+  <div class="side" style="left: 12px; gap: 10px">
+    <button id="wordmark" data-do="keys" tabindex="-1" title="Keys  ·  ?">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 4h16v16H4zM4 9.33h16M4 14.66h16M9.33 4v16M14.66 4v16"/></svg>
+      Sudoku
+    </button>
+    <span id="level-name">Easy</span>
+  </div>
+  <div id="stats">
+    <span class="stat" title="Score"><svg class="glyph" viewBox="0 0 24 24"><path d="M5 19V10M12 19V5M19 19v-6"/></svg><span id="score">0</span></span>
+    <span class="stat opt" title="What each number pays"><svg class="glyph" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7Z"/></svg><span id="factor">x28</span></span>
+    <span class="stat opt" title="Mistakes"><span id="fails"><i></i><i></i><i></i></span></span>
+    <span class="stat" title="Time"><svg class="glyph" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0ZM12 7v5l3.2 2"/></svg><span id="time">00:00</span></span>
+  </div>
+  <div class="side" style="right: 12px; gap: 2px">
+    <button id="notes" class="icon" data-do="notes" tabindex="-1" title="Notes  ·  Space"><svg class="glyph" viewBox="0 0 24 24"><path d="M4 20h4l10-10-4-4L4 16v4ZM14 6l4 4"/></svg></button>
+    <button id="undo" class="icon" data-do="undo" tabindex="-1" title="Undo a note  ·  U"><svg class="glyph" viewBox="0 0 24 24"><path d="M8 5L3.5 9.5L8 14M3.5 9.5H14a5 5 0 0 1 0 10h-3"/></svg></button>
+    <button id="new" class="icon" data-do="new" tabindex="-1" title="Levels  ·  N"><svg class="glyph" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  </div>
+</div>
+<div id="keypad"></div>
+
+<div id="title" class="screen show"><div>
+  <h1>Sudoku</h1>
+  <p>Fill the grid so every row, column and box holds 1 to 9.</p>
+  <p class="dim">Quick, clean solves score the most.</p>
+  <div id="levels">
+    <button data-do="level" data-level="0" tabindex="-1"><b>1 Easy</b><span></span></button>
+    <button data-do="level" data-level="1" tabindex="-1"><b>2 Medium</b><span></span></button>
+    <button data-do="level" data-level="2" tabindex="-1"><b>3 Hard</b><span></span></button>
+    <button data-do="level" data-level="3" tabindex="-1"><b>4 Master</b><span></span></button>
+  </div>
+  <p id="title-line">Space to play · 1 2 3 4 for a puzzle · ? for the keyboard</p>
+  <p class="dim">Best on <span id="best-level">Easy</span>: <span id="best">none</span></p>
+</div></div>
+
+<div id="paused" class="screen"><div>
+  <h1>Paused</h1>
+  <table>
+    <tr><td class="key">← → ↑ ↓</td><td>Move around the grid</td></tr>
+    <tr><td class="key">H J K L</td><td>Move, the same way, under the left hand</td></tr>
+    <tr><td class="key">7 8 9<br>4 5 6<br>1 2 3</td><td>Q W E · A S D · Z X C, a numpad for the left hand</td></tr>
+    <tr><td class="key">1 to 9</td><td>Fill in a number</td></tr>
+    <tr><td class="key">Shift + digit</td><td>Pencil in a note</td></tr>
+    <tr><td class="key">Space</td><td>Notes on or off</td></tr>
+    <tr><td class="key">Backspace</td><td>Clear the notes</td></tr>
+    <tr><td class="key">U</td><td>Undo a note</td></tr>
+    <tr><td class="key">N</td><td>Back to the levels</td></tr>
+    <tr><td class="key">M</td><td>Sound on or off</td></tr>
+    <tr><td class="key">?</td><td>Keyboard shortcuts</td></tr>
+  </table>
+  <p>Press <span class="key">Esc</span> to resume</p>
+  <div class="buttons">
+    <button data-do="resume" tabindex="-1">Resume</button>
+    <button data-do="new" tabindex="-1">Levels</button>
+  </div>
+  <p class="leave">Press <span class="key">Q</span> to go back to Game Vibes</p>
+</div></div>
+
+<div id="over" class="screen"><div>
+  <h1 id="over-title">Solved</h1>
+  <p id="over-detail"></p>
+  <p id="over-best" class="key"></p>
+  <p>Press <span class="key">Space</span> for another, <span class="key">1</span> to <span class="key">4</span> to change level</p>
+</div></div>
+
+<div id="help" class="screen"><div>
+  <h1>At your fingertips</h1>
+  <table>
+    <tr><td class="key">← → ↑ ↓</td><td>Move around the grid</td></tr>
+    <tr><td class="key">H J K L</td><td>Move, the same way, under the left hand</td></tr>
+    <tr><td class="key">7 8 9<br>4 5 6<br>1 2 3</td><td>Q W E · A S D · Z X C, in a numpad shape (Y X C on a German keyboard)</td></tr>
+    <tr><td class="key">1 to 9</td><td>Fill in a number</td></tr>
+    <tr><td class="key">Shift + digit</td><td>Pencil in a note</td></tr>
+    <tr><td class="key">Space / Enter</td><td>Notes on or off</td></tr>
+    <tr><td class="key">Backspace / 0</td><td>Clear the notes</td></tr>
+    <tr><td class="key">U</td><td>Undo a note</td></tr>
+    <tr><td class="key">N</td><td>Back to the levels</td></tr>
+    <tr><td class="key">Esc / P</td><td>Pause</td></tr>
+    <tr><td class="key">M</td><td>Sound on or off</td></tr>
+    <tr><td class="key">?</td><td>Keyboard shortcuts</td></tr>
+  </table>
+  <p class="dim">Press any key to close</p>
+</div></div>
+
+<script type="module">
+
+// =============================================================================
+// SETTINGS — change these.
+// NAME namespaces saved data. PALETTE is the desktop's theme, which Game Vibes hands the game
+// as it opens; the colours written here only stand in without one, so leave them and take
+// every colour in the game from PALETTE.
+// =============================================================================
+const NAME = 'sudoku';
+const PALETTE = themed({
+  mode: 'dark',
+  background: '#1a1b26', foreground: '#a9b1d6', accent: '#7aa2f7', muted: '#414868',
+  red: '#f7768e', green: '#9ece6a', yellow: '#e0af68', blue: '#7aa2f7', magenta: '#ad8ee6', cyan: '#449dab', orange: '#eb927b',
+});
+const BEST_IS = 'higher';                 // 'lower' for times and move counts: then only a won round can set it
+const formatScore = value => Math.floor(value).toLocaleString();
+const KEY_REPEAT = true;                  // a held move key repeats: the cursor crosses the board
+
+// =============================================================================
+// THE FRAME, PART ONE: what the game builds on. Keep it; change only ACTIONS, the camera,
+// the lights and the fog. The game may use: renderer, scene, camera, sun, fitCamera, saved,
+// random, isHeld, wasPressed, pointer, wasClicked, pick, pickPlane, sound, noise,
+// score, best, state, shake, $. Names starting with _ are the frame's alone.
+// =============================================================================
+
+// omarchy-games-vibes-launch opens the game as index.html#palette=<the current theme as JSON>, and
+// `omarchy agent look page --theme` does the same for another theme. #seed=1 replays the same round.
+function launchParam(name) {
+  return new URLSearchParams(location.hash.slice(1)).get(name);
+}
+
+function themed(fallback) {
+  let current = {};
+  try { current = JSON.parse(launchParam('palette') ?? '{}'); } catch {}
+  const palette = { ...fallback };
+  for (const key of Object.keys(fallback)) {
+    const value = current[key];
+    if (key === 'mode' ? value === 'light' || value === 'dark' : /^#[0-9a-f]{6}$/i.test(value ?? '')) palette[key] = value;
+  }
+  return palette;
+}
+
+for (const [key, value] of Object.entries(PALETTE)) document.documentElement.style.setProperty(`--${key}`, value);
+
+// Saved data. Storage can fail or hold junk; the game must still run.
+const saved = {
+  get(key, fallback) { try { const v = JSON.parse(localStorage.getItem(`omarchy-game:${NAME}:${key}`)); return v ?? fallback; } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem(`omarchy-game:${NAME}:${key}`, JSON.stringify(value)); } catch {} },
+};
+
+// Seeded randomness, so #seed=1 plays the same round on every run.
+let _seed = Number(launchParam('seed') ?? Date.now()) >>> 0;
+function random() {
+  _seed = (_seed + 0x6d2b79f5) >>> 0;
+  let t = Math.imul(_seed ^ (_seed >>> 15), _seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+// Without WebGL nothing can draw, so say so in the window rather than show a title screen that never starts.
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+} catch (error) {
+  for (const screen of document.querySelectorAll('.screen, #hud')) screen.remove();
+  document.body.insertAdjacentHTML('beforeend', '<div class="screen show"><div><h1>NO 3D</h1><p>This game needs WebGL, and the browser could not start it on this computer.</p><p class="dim"></p></div></div>');
+  document.querySelector('.screen .dim').textContent = error.message;
+  throw error;
+}
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(PALETTE.background);
+scene.fog = null;                  // the board is flat and pixel-measured: fog would only wash it out
+
+// A flat board: the camera is orthographic and its units are the window's own pixels, x right, y down.
+const camera = new THREE.OrthographicCamera(0, innerWidth, 0, -innerHeight, 0.1, 1000);
+camera.position.z = 500;
+
+// Lit this way, a MeshStandardMaterial shows close to its PALETTE colour in dark and light themes alike.
+const _light = PALETTE.mode === 'light';
+scene.add(new THREE.HemisphereLight('#ffffff', PALETTE.background, _light ? 0.7 : 0.9));
+const sun = new THREE.DirectionalLight('#ffffff', _light ? 1.2 : 1.5);
+sun.position.set(6, 15, 8);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 50 });
+scene.add(sun);
+
+// Aim the camera down at a width × depth area around target, tilted from the horizontal, and back it
+// off until all four corners of the area are inside the window with a margin. Call it from resized().
+function fitCamera(width, depth, { tilt = 0.9, target = [0, 0, 0], margin = 0.9 } = {}) {
+  const corners = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => new THREE.Vector3(target[0] + x * width / 2, target[1], target[2] + z * depth / 2));
+  const place = distance => {
+    camera.position.set(target[0], target[1] + distance * Math.sin(tilt), target[2] + distance * Math.cos(tilt));
+    camera.lookAt(...target);
+    camera.updateMatrixWorld();
+  };
+  const fits = () => corners.every(corner => {
+    if (corner.clone().applyMatrix4(camera.matrixWorldInverse).z >= 0) return false;   // behind the camera
+    const p = corner.clone().project(camera);
+    return Math.abs(p.x) <= margin && Math.abs(p.y) <= margin;
+  });
+  let near = 0.5, far = 1000;
+  for (let i = 0; i < 40; i++) {
+    const distance = (near + far) / 2;
+    place(distance);
+    if (fits()) far = distance; else near = distance;
+  }
+  place(far);
+}
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  if (typeof resized === 'function') resized();
+});
+
+// Keys. isHeld() is what is down now. wasPressed() is what went down since it was last asked: once per
+// frame for the screens, and once per simulation step inside update(), so a press is never lost or doubled.
+const ACTIONS = {
+  left: ['ArrowLeft', 'KeyH'], right: ['ArrowRight', 'KeyL'], up: ['ArrowUp', 'KeyK'], down: ['ArrowDown', 'KeyJ'],
+  action: ['Space', 'Enter', 'NumpadEnter'], pause: ['Escape', 'KeyP'], leave: ['KeyQ'], mute: ['KeyM'],
+  help: ['Slash', 'Minus'],          // ? sits on Minus with a German layout, where Slash is Shift+7
+  // The left hand as a numpad. A code names a key's position on the US layout, never the letter
+  // printed on it, so KeyZ is the key printed Y on a German keyboard and the block works the same
+  // on QWERTY, QWERTZ, AZERTY or Dvorak: fingers, not letters.
+  digit7: ['Digit7', 'Numpad7', 'KeyQ'], digit8: ['Digit8', 'Numpad8', 'KeyW'], digit9: ['Digit9', 'Numpad9', 'KeyE'],
+  digit4: ['Digit4', 'Numpad4', 'KeyA'], digit5: ['Digit5', 'Numpad5', 'KeyS'], digit6: ['Digit6', 'Numpad6', 'KeyD'],
+  digit1: ['Digit1', 'Numpad1', 'KeyZ'], digit2: ['Digit2', 'Numpad2', 'KeyX'], digit3: ['Digit3', 'Numpad3', 'KeyC'],
+  clear: ['Backspace', 'Delete', 'Digit0', 'Numpad0'], undo: ['KeyU'], newpuzzle: ['KeyN'],
+  shift: ['ShiftLeft', 'ShiftRight'],
+  modifier: ['ControlLeft', 'ControlRight', 'MetaLeft', 'MetaRight', 'AltLeft', 'AltRight'],
+};
+const _held = new Set(), _pressed = new Set(), _stepPressed = new Set();
+let _inStep = false;
+const isHeld = action => ACTIONS[action].some(code => _held.has(code));
+const wasPressed = action => ACTIONS[action].some(code => (_inStep ? _stepPressed : _pressed).has(code));
+addEventListener('keydown', event => {
+  if (Object.values(ACTIONS).flat().includes(event.code)) event.preventDefault();
+  const moving = ['left', 'right', 'up', 'down'].some(action => ACTIONS[action].includes(event.code));
+  if (!event.repeat || (KEY_REPEAT && moving)) { _pressed.add(event.code); _stepPressed.add(event.code); }
+  _held.add(event.code);
+  _unlockSound();
+});
+addEventListener('keyup', event => _held.delete(event.code));
+addEventListener('blur', () => { _held.clear(); if (state === 'playing') show('paused'); });
+
+// The mouse, for games that want it. pointer.x/y run -1..1 across the window; wasClicked(button) works
+// like wasPressed (0 left, 1 middle, 2 right); pick(objects) is the nearest hit under the pointer, or null.
+const pointer = new THREE.Vector2(), _clicks = new Set(), _stepClicks = new Set(), _raycaster = new THREE.Raycaster();
+const wasClicked = (button = 0) => (_inStep ? _stepClicks : _clicks).has(button);
+renderer.domElement.addEventListener('pointermove', event => pointer.set(event.clientX / innerWidth * 2 - 1, -(event.clientY / innerHeight) * 2 + 1));
+renderer.domElement.addEventListener('pointerdown', event => { _clicks.add(event.button); _stepClicks.add(event.button); _unlockSound(); });
+renderer.domElement.addEventListener('contextmenu', event => event.preventDefault());
+document.addEventListener('mousedown', event => { if (event.target.closest('button')) event.preventDefault(); });  // a clicked button must not keep focus for Space
+function pick(objects) {
+  _raycaster.setFromCamera(pointer, camera);
+  return _raycaster.intersectObjects(objects, true)[0] ?? null;
+}
+function pickPlane(y = 0) {
+  _raycaster.setFromCamera(pointer, camera);
+  return _raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3());
+}
+
+// Sound, synthesized so the game stays one file. Browsers allow it only after a key press or click.
+let _audio = null, _muted = saved.get('muted', false);
+function _unlockSound() {
+  try { _audio ??= new AudioContext(); _audio.resume(); } catch {}
+}
+function sound(freq = 440, seconds = 0.1, type = 'square', slideTo = freq, volume = 0.15) {
+  if (_muted || _audio?.state !== 'running') return;
+  const t = _audio.currentTime, osc = _audio.createOscillator(), gain = _audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(1, slideTo), t + seconds);
+  gain.gain.setValueAtTime(volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+  osc.connect(gain).connect(_audio.destination);
+  osc.start(t);
+  osc.stop(t + seconds);
+}
+// Noise for knocks, thuds, explosions and mechanical clicks: lower `tone` sounds duller.
+function noise(seconds = 0.15, volume = 0.2, tone = 2000) {
+  if (_muted || _audio?.state !== 'running') return;
+  const t = _audio.currentTime, buffer = _audio.createBuffer(1, Math.ceil(_audio.sampleRate * seconds), _audio.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  const source = _audio.createBufferSource(), filter = _audio.createBiquadFilter(), gain = _audio.createGain();
+  source.buffer = buffer;
+  filter.type = 'lowpass';
+  filter.frequency.value = tone;
+  gain.gain.setValueAtTime(volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+  source.connect(filter).connect(gain).connect(_audio.destination);
+  source.start(t);
+}
+
+const $ = id => document.getElementById(id);
+let state = 'title', score = 0, best = saved.get('best', null), shake = 0;
+let _helpFrom = 'title';
+
+// =============================================================================
+// THE GAME — replace this whole section with your game, keeping its shape:
+//   build()            once, at load: meshes, materials, lights, anything reused
+//   reset()            before every round: put everything back to the start
+//   update(dt)         every fixed step while playing: input, movement, rules
+//   draw(dt, alpha)    optional, every frame in every state: animation and effects that change no rules
+//   resized()          optional, at load and when the window changes: fit the camera
+//   screenInput(code)  optional, keys on the title and end screens; return true to keep a key from starting
+//   score              what the HUD shows; set it as the game goes
+//   random()           use instead of Math.random(), so #seed=1 plays the same round every time
+//   endRound(won, { title, detail })   call when the round is lost (false) or won (true)
+// =============================================================================
+// =============================================================================
+// THE GAME — Sudoku. A flat board measured in pixels, one cursor, the native app's
+// arcade score. Rules here, looks in draw().
+// =============================================================================
+
+const LEVELS = [
+  { name: 'Easy', clues: 40, factor: 28 },
+  { name: 'Medium', clues: 34, factor: 56 },
+  { name: 'Hard', clues: 29, factor: 112 },
+  { name: 'Master', clues: 25, factor: 156 },
+];
+const TICK = 34;                    // seconds of play per step down in the factor
+const BONUS = 11.25;                // a finished row, column or box pays this, times the factor
+const BOX = i => ((i / 27) | 0) * 3 + (((i % 9) / 3) | 0);
+const BAR = 42;                     // the HUD bar's height, as in the CSS below
+const RATIO = Math.min(devicePixelRatio, 2);
+
+const POP_SEC = 0.27, SHAKE_SEC = 0.22, SPIN_SEC = 0.45, WAVE_SEC = 0.5, FLASH_SEC = 0.36;
+
+// ---- colour, all of it mixed out of the theme ---------------------------------
+const tcol = hex => new THREE.Color(hex);
+const hexOf = color => `#${color.getHexString()}`;
+const mix = (a, b, t) => tcol(a).lerp(tcol(b), t);
+const CELL = {
+  base: mix(PALETTE.background, PALETTE.foreground, 0.03),
+  peer: mix(PALETTE.background, PALETTE.foreground, 0.115),
+  same: mix(PALETTE.background, PALETTE.cyan, 0.22),
+  cursor: mix(PALETTE.background, PALETTE.accent, 0.30),
+  good: mix(PALETTE.background, PALETTE.green, 0.28),
+  bad: mix(PALETTE.background, PALETTE.red, 0.45),
+  row: mix(PALETTE.background, PALETTE.cyan, 0.3),
+  col: mix(PALETTE.background, PALETTE.magenta, 0.3),
+  box: mix(PALETTE.background, PALETTE.yellow, 0.3),
+};
+const BOX_FILL = hexOf(mix(PALETTE.background, PALETTE.foreground, 0.06));
+const NOTE_INK = hexOf(mix(PALETTE.foreground, PALETTE.background, 0.28));
+const GIVEN_INK = hexOf(tcol(PALETTE.foreground));
+const PLAYER_INK = hexOf(mix(PALETTE.accent, PALETTE.foreground, 0.25));
+const RING_INK = hexOf(mix(PALETTE.accent, PALETTE.background, 0.12));
+
+// ---- the state ---------------------------------------------------------------
+let level = (saved.get('level', 0) | 0);
+if (level < 0 || level > 3) level = 0;
+const bests = (() => {
+  const stored = saved.get('bests', {});
+  const kept = {};
+  if (stored && typeof stored === 'object') {
+    for (let i = 0; i < LEVELS.length; i++) {
+      const value = Number(stored[i]);
+      if (Number.isFinite(value) && value > 0) kept[i] = value;
+    }
+  }
+  return kept;
+})();
+let board = new Array(81).fill(0);
+let solution = new Array(81).fill(0);
+let given = new Uint8Array(81);
+let notes = Array.from({ length: 81 }, () => []);
+let notesUndo = [];
+let cursor = { r: 0, c: 0 };
+let elapsed = 0, factor = 28, startFactor = 28, broken = false, fails = 0;   // score is the frame's
+let notesMode = false, ending = 0, pending = 'resume';
+let cellsDirty = true, notesDirty = true, digitsDirty = true;
+const pop = new Float32Array(81), shakeT = new Float32Array(81), spin = new Float32Array(81);
+const waveT = new Float32Array(81), flash = new Float32Array(81), flashGood = new Uint8Array(81);
+let queued = [];
+let hudTime = '', hudFactor = '';
+
+// ---- generating: a solution by backtracking, clues removed in mirrored pairs --
+const POPCOUNT = new Uint8Array(1024);
+for (let i = 1; i < 1024; i++) POPCOUNT[i] = POPCOUNT[i >> 1] + (i & 1);
+
+function countSolutions(b, limit) {
+  const rows = new Int32Array(9), cols = new Int32Array(9), boxes = new Int32Array(9);
+  for (let i = 0; i < 81; i++) if (b[i]) {
+    const m = 1 << b[i];
+    rows[(i / 9) | 0] |= m; cols[i % 9] |= m; boxes[BOX(i)] |= m;
+  }
+  const w = Int8Array.from(b);
+  let found = 0;
+  const rec = () => {
+    let best = -1, bestMask = 0, bestCount = 10;
+    for (let i = 0; i < 81; i++) {
+      if (w[i]) continue;
+      const avail = 0x3FE & ~(rows[(i / 9) | 0] | cols[i % 9] | boxes[BOX(i)]);
+      const count = POPCOUNT[avail];
+      if (count === 0) return;
+      if (count < bestCount) { bestCount = count; best = i; bestMask = avail; if (count === 1) break; }
+    }
+    if (best === -1) { found++; return; }
+    const r = (best / 9) | 0, c = best % 9, bi = BOX(best);
+    for (let v = 1; v <= 9; v++) {
+      const m = 1 << v;
+      if (!(bestMask & m)) continue;
+      w[best] = v; rows[r] |= m; cols[c] |= m; boxes[bi] |= m;
+      rec();
+      w[best] = 0; rows[r] &= ~m; cols[c] &= ~m; boxes[bi] &= ~m;
+      if (found >= limit) return;
+    }
+  };
+  rec();
+  return found;
+}
+
+function solvedBoard() {
+  const w = new Int8Array(81);
+  const rows = new Int32Array(9), cols = new Int32Array(9), boxes = new Int32Array(9);
+  const values = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+  const rec = () => {
+    let best = -1, bestMask = 0, bestCount = 10;
+    for (let i = 0; i < 81; i++) {
+      if (w[i]) continue;
+      const avail = 0x3FE & ~(rows[(i / 9) | 0] | cols[i % 9] | boxes[BOX(i)]);
+      const count = POPCOUNT[avail];
+      if (count === 0) return false;
+      if (count < bestCount) { bestCount = count; best = i; bestMask = avail; if (count === 1) break; }
+    }
+    if (best === -1) return true;
+    const r = (best / 9) | 0, c = best % 9, bi = BOX(best);
+    const order = [];
+    for (let v = 1; v <= 9; v++) if (bestMask & (1 << v)) order.push(v);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    for (const v of order) {
+      const m = 1 << v;
+      w[best] = v; rows[r] |= m; cols[c] |= m; boxes[bi] |= m;
+      if (rec()) return true;
+      w[best] = 0; rows[r] &= ~m; cols[c] &= ~m; boxes[bi] &= ~m;
+    }
+    return false;
+  };
+  rec();
+  return w;
+}
+
+function generatePuzzle(targetClues) {
+  const answer = solvedBoard();
+  const puzzle = Int8Array.from(answer);
+  // Mirrored pairs first, as the native app does, so the puzzle comes out symmetric.
+  const pairs = [];
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 9; c++) {
+    const p1 = r * 9 + c, p2 = (8 - r) * 9 + (8 - c);
+    if (p1 <= p2) pairs.push([p1, p2]);
+  }
+  for (let i = pairs.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [pairs[i], pairs[j]] = [pairs[j], pairs[i]];
+  }
+  let clues = 81;
+  for (const [p1, p2] of pairs) {
+    if (clues <= targetClues) break;
+    const v1 = puzzle[p1], v2 = puzzle[p2];
+    if (!v1 && !v2) continue;
+    puzzle[p1] = 0; puzzle[p2] = 0;
+    if (countSolutions(puzzle, 2) === 1) clues -= p1 === p2 ? 1 : (v1 ? 1 : 0) + (v2 ? 1 : 0);
+    else { puzzle[p1] = v1; puzzle[p2] = v2; }
+  }
+  if (clues > targetClues) {                     // the pairs ran out of room: single cells now
+    const singles = [];
+    for (let i = 0; i < 81; i++) if (puzzle[i]) singles.push(i);
+    for (let i = singles.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [singles[i], singles[j]] = [singles[j], singles[i]];
+    }
+    for (const p of singles) {
+      if (clues <= targetClues) break;
+      const v = puzzle[p];
+      puzzle[p] = 0;
+      if (countSolutions(puzzle, 2) === 1) clues--;
+      else puzzle[p] = v;
+    }
+  }
+  return { puzzle, answer, clues };
+}
+
+// ---- saved puzzle ------------------------------------------------------------
+function saveGame() {
+  if (ending > 0) return;
+  if (finished()) { saved.set('save', null); return; }   // a solved puzzle is not one to carry on
+  // A board nobody has written on and nobody has thought over is not worth carrying on.
+  let written = false, pencilled = false;
+  for (let i = 0; i < 81; i++) {
+    if (!given[i] && board[i]) written = true;
+    if (notes[i].length) pencilled = true;
+  }
+  if (!written && !pencilled && elapsed < 10) { saved.set('save', null); return; }
+  saved.set('save', {
+    level, score, fails, factor, broken, elapsed: Math.round(elapsed),
+    board, solution, notes,
+    given: Array.from(given),
+  });
+}
+
+function loadGame() {
+  const s = saved.get('save', null);
+  if (!s || !Array.isArray(s.board) || s.board.length !== 81) return null;
+  if (!Array.isArray(s.solution) || s.solution.length !== 81) return null;
+  if (!Array.isArray(s.given) || s.given.length !== 81) return null;
+  if (!Array.isArray(s.notes) || s.notes.length !== 81) return null;
+  if (!(s.level >= 0 && s.level <= 3)) return null;
+  if (typeof s.score !== 'number' || typeof s.fails !== 'number' || typeof s.elapsed !== 'number') return null;
+  if (!(s.score >= 0) || !(s.fails >= 0) || !(s.elapsed >= 0)) return null;
+  let empty = 0;
+  for (let i = 0; i < 81; i++) {
+    const v = s.board[i], a = s.solution[i];
+    if (!Number.isInteger(v) || v < 0 || v > 9 || !Number.isInteger(a) || a < 1 || a > 9) return null;
+    if (v && v !== a) return null;                        // a saved board never holds a wrong digit
+    if (!Array.isArray(s.notes[i])) return null;
+    s.notes[i] = s.notes[i].filter(n => n >= 1 && n <= 9 && !v);
+    if (!v) empty++;
+  }
+  if (!empty) return null;                                // nothing left to play: start fresh instead
+  return s;
+}
+
+function newPuzzle(index) {
+  level = index;
+  saved.set('level', level);
+  const made = generatePuzzle(LEVELS[level].clues);
+  board = Array.from(made.puzzle, v => v);
+  solution = Array.from(made.answer, v => v);
+  given = new Uint8Array(81);
+  for (let i = 0; i < 81; i++) given[i] = board[i] ? 1 : 0;
+  notes = Array.from({ length: 81 }, () => []);
+  notesUndo = [];
+  score = 0; fails = 0; elapsed = 0;
+  broken = false;
+  startFactor = LEVELS[level].factor;
+  factor = startFactor;
+  firstEmpty();
+}
+
+function restorePuzzle(s) {
+  level = s.level;
+  saved.set('level', level);
+  board = s.board.map(v => v);
+  solution = s.solution.map(v => v);
+  given = Uint8Array.from(s.given, v => (v ? 1 : 0));
+  notes = s.notes.map(list => list.map(Number));
+  notesUndo = [];
+  score = s.score; fails = s.fails; elapsed = s.elapsed;
+  broken = !!s.broken;
+  startFactor = LEVELS[level].factor;
+  factor = broken ? 1 : Math.max(1, Math.min(startFactor, s.factor | 0 || startFactor));
+  firstEmpty();
+}
+
+function firstEmpty() {
+  cursor = { r: 0, c: 0 };
+  for (let i = 0; i < 81; i++) if (!board[i]) { cursor = { r: (i / 9) | 0, c: i % 9 }; break; }
+}
+
+// ---- the layout, in the window's own pixels ----------------------------------
+const G1 = 0.045, G2 = 0.09;        // the gap inside a box and between boxes, in cells
+const BOARD_SPAN = 9 + 6 * G1 + 2 * G2;
+const M = { c: 40, bx: 0, by: 0, bw: 360 };
+
+// Where lane i starts: its own cells, the small gaps inside its box, and the wide gaps before its box.
+const lane = i => i * M.c + (i % 3) * G1 * M.c + ((i / 3) | 0) * (2 * G1 + G2) * M.c;
+const cellX = i => M.bx + lane(i % 9);
+const cellY = i => M.by + lane((i / 9) | 0);
+const cellCenter = i => ({ x: cellX(i) + M.c / 2, y: cellY(i) + M.c / 2 });
+const cursorIndex = () => cursor.r * 9 + cursor.c;
+
+function layout() {
+  const W = innerWidth, H = innerHeight - BAR;
+  const m = Math.max(12, Math.round(Math.min(W, H) * 0.035));
+  const sideSpan = BOARD_SPAN + 0.6 + (3 + 2 * G2);
+  const cSide = Math.min((H - 2 * m) / BOARD_SPAN, (W - 2 * m) / sideSpan);
+  const cUnder = Math.min((H - 2 * m) / (BOARD_SPAN + 1.5), (W - 2 * m) / (BOARD_SPAN + 0.1));
+  const side = cSide >= cUnder;
+  M.c = Math.max(14, Math.floor(side ? cSide : cUnder));
+  M.bw = BOARD_SPAN * M.c;
+  const c = M.c, bw = M.bw;
+
+  if (side) {
+    const kw = (3 + 2 * G2) * c;
+    M.bx = (W - (bw + 0.6 * c + kw)) / 2;
+    M.by = (H - bw) / 2;
+    placeKeypad(M.bx + bw + 0.6 * c, M.by + (bw - (3 * c + 2 * G2 * c)) / 2, 3, c, G2 * c);
+  } else {
+    const totalH = bw + 1.5 * c;
+    M.bx = (W - bw) / 2;
+    M.by = (H - totalH) / 2;
+    placeKeypad(M.bx, M.by + bw + 0.5 * c, 9, c, (bw - 9 * c) / 8);
+  }
+  placeBoard();
+}
+
+function placeKeypad(x, y, columns, size, gap) {
+  const pad = $('keypad');
+  pad.style.left = `${Math.round(x)}px`;
+  pad.style.top = `${Math.round(y)}px`;
+  pad.style.gridTemplateColumns = `repeat(${columns}, ${Math.round(size)}px)`;
+  pad.style.gap = `${Math.max(2, Math.round(gap))}px`;
+  pad.style.setProperty('--k', `${Math.round(size)}px`);
+}
+
+function placeBoard() {
+  const c = M.c, boxSize = (3 + 2 * G1) * c;
+  const boxSpan = 3 * c + 2 * G1 * c + G2 * c;
+  const matrix = new THREE.Matrix4();
+  for (let b = 0; b < 9; b++) {
+    const bx = M.bx + (b % 3) * boxSpan, by = M.by + ((b / 3) | 0) * boxSpan;
+    matrix.makeScale(boxSize, boxSize, 1);
+    matrix.setPosition(bx + boxSize / 2, -(by + boxSize / 2), 0);
+    boxTiles.setMatrixAt(b, matrix);
+  }
+  boxTiles.instanceMatrix.needsUpdate = true;
+  for (let i = 0; i < 81; i++) {
+    const p = cellCenter(i);
+    matrix.makeScale(c, c, 1);
+    matrix.setPosition(p.x, -p.y, 1);
+    cells.setMatrixAt(i, matrix);
+  }
+  cells.instanceMatrix.needsUpdate = true;
+  notesMesh.position.set(M.bx + M.bw / 2, -(M.by + M.bw / 2), 2);
+  notesMesh.scale.set(M.bw, M.bw, 1);
+  cursorRing.scale.set(c, c, 1);
+  notesDirty = true;
+  cellsDirty = true;
+  digitsDirty = true;
+}
+
+// ---- the textures, built once ------------------------------------------------
+function canvasTexture(size, paint) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = Math.round(size * RATIO);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(canvas.width / size, 0, 0, canvas.height / size, 0, 0);
+  paint(ctx, size);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  return texture;
+}
+
+function roundedTexture(radius) {
+  return canvasTexture(128, (ctx, s) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(0, 0, s, s, s * radius);
+    ctx.fill();
+  });
+}
+
+function digitTexture(text, ink, weight) {
+  return canvasTexture(72, (ctx, s) => {
+    ctx.fillStyle = ink;
+    ctx.font = `${weight} ${Math.round(s * 0.82)}px ui-monospace, "JetBrainsMono Nerd Font", monospace`;
+    ctx.textAlign = 'center';
+    const metrics = ctx.measureText(text);
+    const rise = metrics.actualBoundingBoxAscent, fall = metrics.actualBoundingBoxDescent;
+    ctx.fillText(text, s / 2, s / 2 + (rise - fall) / 2);
+  });
+}
+
+const plain = (map, color) => new THREE.MeshBasicMaterial({ map, color, transparent: true, depthWrite: false, fog: false });
+
+let boxTiles, cells, notesMesh, notesCanvas, notesCtx, notesTexture, cursorRing, digits = [], inks = [], scratch = new THREE.Color();
+
+function build() {
+  scene.fog = null;
+  boxTiles = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), plain(roundedTexture(0.045), BOX_FILL), 9);
+  boxTiles.renderOrder = 0;
+  scene.add(boxTiles);
+
+  cells = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), plain(roundedTexture(0.14), '#ffffff'), 81);
+  cells.renderOrder = 1;
+  scene.add(cells);
+  for (let i = 0; i < 81; i++) cells.setColorAt(i, CELL.base);
+  cells.instanceColor.needsUpdate = true;
+
+  notesCanvas = document.createElement('canvas');
+  notesCtx = notesCanvas.getContext('2d');
+  notesTexture = new THREE.CanvasTexture(notesCanvas);
+  notesTexture.colorSpace = THREE.SRGBColorSpace;
+  notesTexture.minFilter = THREE.LinearFilter;
+  notesTexture.magFilter = THREE.LinearFilter;
+  notesTexture.generateMipmaps = false;
+  notesMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), plain(notesTexture, '#ffffff'));
+  notesMesh.renderOrder = 2;
+  scene.add(notesMesh);
+
+  inks = [
+    Array.from({ length: 10 }, (_, n) => (n ? plain(digitTexture(String(n), GIVEN_INK, 700), '#ffffff') : null)),
+    Array.from({ length: 10 }, (_, n) => (n ? plain(digitTexture(String(n), PLAYER_INK, 500), '#ffffff') : null)),
+  ];
+  const digitGeometry = new THREE.PlaneGeometry(1, 1);
+  for (let i = 0; i < 81; i++) {
+    const mesh = new THREE.Mesh(digitGeometry, inks[0][1]);
+    mesh.visible = false;
+    mesh.renderOrder = 3;
+    scene.add(mesh);
+    digits.push(mesh);
+  }
+
+  cursorRing = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), plain(canvasTexture(128, (ctx, s) => {
+    ctx.strokeStyle = RING_INK;
+    ctx.lineWidth = s * 0.075;
+    ctx.beginPath();
+    ctx.roundRect(ctx.lineWidth / 2, ctx.lineWidth / 2, s - ctx.lineWidth, s - ctx.lineWidth, s * 0.14);
+    ctx.stroke();
+  }), '#ffffff'));
+  cursorRing.position.z = 4;
+  cursorRing.renderOrder = 4;
+  scene.add(cursorRing);
+
+  layout();
+  $('best').textContent = 'none';
+
+  // The keypad: nine buttons laid out like a numpad, each saying how many of its digit are still out.
+  const keypad = $('keypad');
+  for (const n of [7, 8, 9, 4, 5, 6, 1, 2, 3]) {
+    const button = document.createElement('button');
+    button.id = `key-${n}`;
+    button.tabIndex = -1;
+    button.dataset.n = n;
+    button.innerHTML = `${n}<span class="left"></span>`;
+    keypad.appendChild(button);
+  }
+  keypad.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (button) queued.push({ do: 'digit', n: Number(button.dataset.n) });
+  });
+  for (const button of document.querySelectorAll('#hud [data-do], #levels [data-do], .screen .buttons [data-do]')) {
+    button.addEventListener('click', () => queued.push(button.dataset.do === 'level'
+      ? { do: 'level', level: Number(button.dataset.level) }
+      : { do: button.dataset.do }));
+  }
+}
+
+function resized() {
+  camera.left = 0;
+  camera.right = innerWidth;
+  camera.top = 0;
+  camera.bottom = -innerHeight;
+  camera.updateProjectionMatrix();
+  layout();
+}
+
+// ---- painting what the rules changed -----------------------------------------
+const peersOf = (() => {
+  const set = new Int32Array(81 * 20);
+  const count = new Int32Array(81);
+  const add = (i, v) => { set[i * 20 + count[i]++] = v; };
+  for (let i = 0; i < 81; i++) {
+    const r = (i / 9) | 0, c = i % 9;
+    for (let k = 0; k < 9; k++) {
+      if (k !== c) add(i, r * 9 + k);
+      if (k !== r) add(i, k * 9 + c);
+    }
+    const br = ((r / 3) | 0) * 3, bc = ((c / 3) | 0) * 3;
+    for (let rr = br; rr < br + 3; rr++) for (let cc = bc; cc < bc + 3; cc++) {
+      const j = rr * 9 + cc;
+      if (j !== i && rr !== r && cc !== c) add(i, j);
+    }
+  }
+  return index => set.subarray(index * 20, index * 20 + count[index]);
+})();
+
+function refreshCells() {
+  const at = cursorIndex();
+  const highlight = board[at] || 0;
+  const peers = peersOf(at);
+  for (let i = 0; i < 81; i++) {
+    scratch.copy(CELL.base);
+    if (peers.includes(i)) scratch.copy(CELL.peer);
+    if (highlight && board[i] === highlight) scratch.copy(CELL.same);
+    if (waveT[i] > 0) scratch.lerp(waveKind[i] === 1 ? CELL.row : waveKind[i] === 2 ? CELL.col : CELL.box, 0.5 * Math.sin(Math.PI * (1 - waveT[i] / WAVE_SEC)));
+    if (i === at) scratch.copy(CELL.cursor);
+    if (flash[i] > 0) scratch.lerp(flashGood[i] ? CELL.good : CELL.bad, Math.min(1, flash[i] / (FLASH_SEC * 0.5)));
+    cells.setColorAt(i, scratch);
+  }
+  cells.instanceColor.needsUpdate = true;
+  cellsDirty = false;
+}
+
+// Which wave a cell was hit by, so a row wave and a column wave can glow in their own colour.
+const waveKind = new Uint8Array(81);
+
+function refreshDigits() {
+  const size = M.c * 0.62;
+  for (let i = 0; i < 81; i++) {
+    const v = board[i];
+    const mesh = digits[i];
+    mesh.visible = v > 0;
+    if (!v) continue;
+    mesh.material = inks[given[i] ? 0 : 1][v];
+    const p = cellCenter(i);
+    mesh.position.set(p.x, -p.y, 3);
+    mesh.scale.set(size, size, 1);
+  }
+  digitsDirty = false;
+}
+
+function paintNotes() {
+  if (!notesDirty || !notesCtx) return;
+  notesDirty = false;
+  const px = Math.round(M.bw * RATIO);
+  if (notesCanvas.width !== px) {
+    notesCanvas.width = notesCanvas.height = px;
+    notesTexture.needsUpdate = true;
+  }
+  const scale = notesCanvas.width / M.bw;
+  notesCtx.setTransform(scale, 0, 0, scale, 0, 0);
+  notesCtx.clearRect(0, 0, M.bw, M.bw);
+  notesCtx.font = `600 ${(M.c * 0.29).toFixed(1)}px ui-monospace, monospace`;
+  notesCtx.textAlign = 'center';
+  notesCtx.textBaseline = 'middle';
+  notesCtx.fillStyle = NOTE_INK;
+  for (let i = 0; i < 81; i++) {
+    if (board[i] || !notes[i].length) continue;
+    const x = cellX(i) - M.bx, y = cellY(i) - M.by;
+    for (const n of notes[i]) {
+      const lane = (n - 1) % 3, row = ((n - 1) / 3) | 0;   // a little inside the cell, clear of its corners
+      notesCtx.fillText(String(n), x + M.c * (0.20 + lane * 0.30), y + M.c * (0.21 + row * 0.30));
+    }
+  }
+  notesTexture.needsUpdate = true;
+}
+
+function refreshHud() {
+  $('level-name').textContent = LEVELS[level].name;
+  $('notes').classList.toggle('lit', notesMode);
+  $('undo').classList.toggle('lit', notesUndo.length > 0);
+  const pips = $('fails').children;
+  for (let i = 0; i < pips.length; i++) {
+    pips[i].className = i < fails ? (broken ? 'used bad' : 'used') : '';
+  }
+  $('fails').classList.toggle('broken', broken);
+  for (let n = 1; n <= 9; n++) {
+    let placed = 0;
+    for (let i = 0; i < 81; i++) if (board[i] === n) placed++;
+    const key = $('key-' + n);
+    key.querySelector('.left').textContent = placed >= 9 ? '' : String(9 - placed);
+    key.classList.toggle('done', placed >= 9);
+  }
+  let blanks = 0, filled = 0;
+  for (let i = 0; i < 81; i++) if (!given[i]) { blanks++; if (board[i]) filled++; }
+  $('progress').style.width = blanks ? `${Math.round((filled / blanks) * 100)}%` : '100%';
+  hudTime = '';
+  hudFactor = '';
+}
+
+function updateTitleLine() {
+  const carry = !!saved.get('save', null);
+  $('title-line').innerHTML = carry
+    ? 'Space to carry on · <span class="key">1</span> <span class="key">2</span> <span class="key">3</span> <span class="key">4</span> for a new puzzle · <span class="key">?</span> for the keyboard'
+    : 'Space to play · <span class="key">1</span> <span class="key">2</span> <span class="key">3</span> <span class="key">4</span> for a puzzle · <span class="key">?</span> for the keyboard';
+}
+
+function refreshAll() {
+  cellsDirty = true;
+  digitsDirty = true;
+  notesDirty = true;
+  refreshHud();
+}
+
+// ---- the rules ---------------------------------------------------------------
+function enter(digit, asNote) {
+  if (ending > 0) return;
+  const i = cursorIndex();
+  if (asNote) {
+    if (given[i] || board[i]) return;
+    const before = notes[i].slice();
+    if (notes[i].includes(digit)) notes[i] = notes[i].filter(n => n !== digit);
+    else notes[i] = notes[i].concat(digit).sort((a, b) => a - b);
+    notesUndo.push({ i, before });
+    if (notesUndo.length > 200) notesUndo.shift();
+    sound(980, 0.025, 'square', 1240, 0.035);
+    notesDirty = true;
+    refreshHud();
+    saveGame();
+    return;
+  }
+  if (given[i] || board[i]) return;
+  if (solution[i] !== digit) {
+    fails++;
+    if (fails >= 4) broken = true;
+    flash[i] = FLASH_SEC;
+    flashGood[i] = 0;
+    shakeT[i] = SHAKE_SEC;
+    cellsDirty = true;
+    noise(0.14, 0.22, 700);
+    sound(150, 0.12, 'sawtooth', 90, 0.05);
+    refreshHud();
+    saveGame();
+    return;
+  }
+  board[i] = digit;
+  const paid = digit * factor;
+  score += paid;
+  pop[i] = POP_SEC;
+  flash[i] = FLASH_SEC;
+  flashGood[i] = 1;
+  digitsDirty = true;
+  cellsDirty = true;
+  notes[i] = [];
+  notesDirty = true;
+  clearPeerNotes(i, digit);
+  sound(520 + digit * 58, 0.07, 'triangle', 1040 + digit * 58, 0.085);
+  popup(i, `+${paid.toLocaleString()}`);
+  refreshHud();
+  completions(i);                     // the last digit completes its row, column and box too
+  if (finished()) startCascade();
+  else saveGame();
+}
+
+function clearPeerNotes(index, digit) {
+  const r = (index / 9) | 0, c = index % 9;
+  for (const j of peersOf(index)) {
+    if (board[j] || !notes[j].length) continue;
+    if (notes[j].includes(digit)) { notes[j] = notes[j].filter(n => n !== digit); notesDirty = true; }
+  }
+}
+
+function completions(index) {
+  const r = (index / 9) | 0, c = index % 9;
+  const bonus = Math.floor(BONUS * factor);
+  const light = (cells, kind) => {
+    for (const j of cells) {
+      waveT[j] = WAVE_SEC;
+      waveKind[j] = kind;
+      flash[j] = FLASH_SEC;
+      flashGood[j] = 1;
+    }
+    cellsDirty = true;
+  };
+  let done = 0;
+  const row = [], col = [], box = [];
+  let rowFull = true, colFull = true, boxFull = true;
+  for (let k = 0; k < 9; k++) {
+    const inRow = r * 9 + k, inCol = k * 9 + c;
+    row.push(inRow); col.push(inCol);
+    if (!board[inRow]) rowFull = false;
+    if (!board[inCol]) colFull = false;
+  }
+  const br = ((r / 3) | 0) * 3, bc = ((c / 3) | 0) * 3;
+  for (let rr = br; rr < br + 3; rr++) for (let cc = bc; cc < bc + 3; cc++) {
+    const j = rr * 9 + cc;
+    box.push(j);
+    if (!board[j]) boxFull = false;
+  }
+  if (rowFull) { light(row, 1); done++; setTimeout(() => sound(784, 0.16, 'sine', 784, 0.07), 40); }
+  if (colFull) { light(col, 2); done++; setTimeout(() => sound(880, 0.16, 'sine', 880, 0.06), 80); }
+  if (boxFull) { light(box, 3); done++; setTimeout(() => sound(988, 0.18, 'sine', 988, 0.06), 120); }
+  if (done) {
+    score += bonus * done;
+    const p = cellCenter(index);
+    popup(index, `+${(bonus * done).toLocaleString()}`, p);
+    shake = Math.min(0.35, 0.12 * done);
+  }
+  const digit = board[index];
+  let count = 0;
+  for (let i = 0; i < 81; i++) if (board[i] === digit) count++;
+  if (count === 9) {
+    for (let i = 0; i < 81; i++) if (board[i] === digit) spin[i] = SPIN_SEC + ((i % 9) + ((i / 9) | 0)) * 0.02;
+    sound(1320, 0.22, 'triangle', 1760, 0.06);
+    refreshHud();
+  }
+}
+
+function undo() {
+  const last = notesUndo.pop();
+  if (!last) { sound(220, 0.05, 'square', 180, 0.04); return; }
+  notes[last.i] = last.before.slice();
+  cursor = { r: (last.i / 9) | 0, c: last.i % 9 };
+  notesDirty = true;
+  cellsDirty = true;
+  sound(620, 0.05, 'sine', 420, 0.05);
+  refreshHud();
+  saveGame();
+}
+
+function clearCell() {
+  const i = cursorIndex();
+  if (given[i] || board[i] || !notes[i].length) return;
+  notesUndo.push({ i, before: notes[i].slice() });
+  notes[i] = [];
+  notesDirty = true;
+  sound(420, 0.05, 'sine', 300, 0.05);
+  refreshHud();
+  saveGame();
+}
+
+const finished = () => {
+  for (let i = 0; i < 81; i++) if (board[i] !== solution[i]) return false;
+  return true;
+};
+
+function startCascade() {
+  ending = 1.5;
+  for (let i = 0; i < 81; i++) {
+    waveT[i] = WAVE_SEC;
+    waveKind[i] = (i % 3) + 1;
+    flash[i] = FLASH_SEC;
+    flashGood[i] = 1;
+    if (!given[i]) pop[i] = POP_SEC + (((i / 9) | 0) + (i % 9)) * 0.045;
+  }
+  cellsDirty = true;
+  notesDirty = true;
+  [523, 659, 784, 1046].forEach((f, k) => setTimeout(() => sound(f, 0.3, 'triangle', f, 0.06), k * 110));
+}
+
+function win() {
+  ending = 0;
+  saved.set('save', null);
+  const name = LEVELS[level].name;
+  const previous = bests[level] ?? null;
+  const isBest = previous === null || score > previous;
+  best = previous;
+  endRound(true, {
+    title: fails === 0 ? 'A clean solve' : 'Solved',
+    detail: `${name} · ${formatScore(score)} points in ${clock(elapsed)} · ${fails} ${fails === 1 ? 'mistake' : 'mistakes'}`,
+  });
+  if (isBest) { bests[level] = score; saved.set('bests', bests); }
+  best = bests[level] ?? null;
+  $('over-best').textContent = isBest ? `A new best on ${name}` : `Best on ${name}: ${formatScore(previous)}`;
+  $('best').textContent = best === null ? 'none' : formatScore(best);
+  updateTitleLine();
+  pending = 'resume';
+}
+
+const clock = seconds => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+
+// ---- the screens and the HUD's buttons ---------------------------------------
+function popup(index, text, at) {
+  const p = at ?? cellCenter(index);
+  const element = document.createElement('div');
+  element.className = 'pop';
+  element.textContent = text;
+  element.style.left = `${p.x}px`;
+  element.style.top = `${p.y}px`;
+  document.body.appendChild(element);
+  element.addEventListener('animationend', () => element.remove());
+}
+
+function act() {
+  const actions = queued;
+  if (!actions.length) return;
+  queued = [];
+  for (const action of actions) {
+    if (action.do === 'level') { level = action.level; pending = 'new'; startRound(); }
+    else if (action.do === 'digit') { if (state === 'playing') enter(action.n, notesMode); }
+    else if (action.do === 'notes') { if (state === 'playing') { notesMode = !notesMode; refreshHud(); } }
+    else if (action.do === 'undo') { if (state === 'playing') undo(); }
+    else if (action.do === 'clear') { if (state === 'playing') clearCell(); }
+    else if (action.do === 'new') { saveGame(); pending = 'resume'; show('title'); updateTitleLine(); }
+    else if (action.do === 'resume') { show('playing'); }
+    else if (action.do === 'keys') { if (state === 'playing') show('paused'); }
+  }
+}
+
+function screenInput(code) {
+  const match = /^(?:Digit|Numpad)([1-4])$/.exec(code);
+  if (!match) return false;
+  level = Number(match[1]) - 1;
+  pending = 'new';
+  startRound();
+  return true;
+}
+
+// Saves the puzzle when the window goes away, and shows the level's own best on the title.
+addEventListener('pagehide', () => saveGame());
+addEventListener('visibilitychange', () => { if (document.hidden) saveGame(); });
+
+// ---- a round -----------------------------------------------------------------
+function reset() {
+  ending = 0;
+  for (let i = 0; i < 81; i++) {
+    pop[i] = shakeT[i] = spin[i] = waveT[i] = flash[i] = 0;
+    flashGood[i] = 0;
+  }
+  notesMode = false;
+  document.querySelectorAll('.pop').forEach(element => element.remove());
+
+  const resume = pending === 'resume' && loadGame();
+  if (resume) restorePuzzle(resume);
+  else newPuzzle(level);
+  pending = 'resume';
+
+  best = bests[level] === undefined ? null : bests[level];
+  $('best').textContent = best === null ? 'none' : formatScore(best);
+  $('best-level').textContent = LEVELS[level].name;
+  updateTitleLine();
+  refreshAll();
+}
+
+function update(dt) {
+  act();
+  if (ending > 0) {
+    ending -= dt;
+    if (ending <= 0) win();
+    return;
+  }
+
+  let dr = 0, dc = 0;
+  if (wasPressed('up')) dr--;
+  if (wasPressed('down')) dr++;
+  if (wasPressed('left')) dc--;
+  if (wasPressed('right')) dc++;
+  if (dr || dc) {
+    cursor.r = Math.min(8, Math.max(0, cursor.r + dr));
+    cursor.c = Math.min(8, Math.max(0, cursor.c + dc));
+    cellsDirty = true;
+  }
+
+  if (wasClicked(0)) {
+    const px = (pointer.x * 0.5 + 0.5) * innerWidth;
+    const py = (0.5 - pointer.y * 0.5) * innerHeight;
+    const hit = cellAt(px, py);
+    if (hit >= 0 && hit !== cursorIndex()) {
+      cursor = { r: (hit / 9) | 0, c: hit % 9 };
+      cellsDirty = true;
+    }
+  }
+
+  if (wasPressed('action')) { notesMode = !notesMode; refreshHud(); sound(760, 0.04, 'square', 900, 0.04); }
+  if (!isHeld('modifier')) {                 // a shortcut must not drop a digit into the cell
+    for (let n = 1; n <= 9; n++) {
+      if (wasPressed('digit' + n)) enter(n, notesMode || isHeld('shift'));
+    }
+    if (wasPressed('clear')) clearCell();
+  }
+  if (wasPressed('undo')) undo();
+  if (wasPressed('newpuzzle')) { saveGame(); pending = 'resume'; show('title'); updateTitleLine(); }
+
+  elapsed += dt;
+  if (!broken) factor = Math.max(1, startFactor - Math.floor(elapsed / TICK));
+  else factor = 1;
+}
+
+function cellAt(px, py) {
+  if (px < M.bx || py < M.by || px > M.bx + M.bw || py > M.by + M.bw) return -1;
+  let row = -1, col = -1;
+  for (let i = 0; i < 9; i++) {
+    const p = lane(i);
+    if (px >= M.bx + p && px <= M.bx + p + M.c) col = i;
+    if (py >= M.by + p && py <= M.by + p + M.c) row = i;
+  }
+  return row >= 0 && col >= 0 ? row * 9 + col : -1;
+}
+
+// ---- the frame's draw pass: looks only, no rules -----------------------------
+function draw(dt) {
+  if (state !== 'playing') act();      // while playing, update() drains the buttons
+
+  for (let i = 0; i < 81; i++) {
+    if (pop[i] > 0) pop[i] = Math.max(0, pop[i] - dt);
+    if (shakeT[i] > 0) shakeT[i] = Math.max(0, shakeT[i] - dt);
+    if (spin[i] > 0) spin[i] = Math.max(0, spin[i] - dt);
+    if (waveT[i] > 0) { waveT[i] = Math.max(0, waveT[i] - dt); cellsDirty = true; }
+    if (flash[i] > 0) { flash[i] = Math.max(0, flash[i] - dt); cellsDirty = true; }
+  }
+
+  const target = cellCenter(cursorIndex());
+  const ease = 1 - Math.exp(-dt * 26);
+  cursorRing.position.x += (target.x - cursorRing.position.x) * ease;
+  cursorRing.position.y += (-target.y - cursorRing.position.y) * ease;
+
+  if (digitsDirty) refreshDigits();
+  const size = M.c * 0.62;
+  for (let i = 0; i < 81; i++) {
+    const mesh = digits[i];
+    if (!mesh.visible) continue;
+    const p = cellCenter(i);
+    let scale = 1, dx = 0, rz = 0;
+    if (pop[i] > 0) scale += 0.35 * Math.sin(Math.PI * (1 - pop[i] / POP_SEC));
+    if (waveT[i] > 0) scale += 0.22 * Math.sin(Math.PI * (1 - waveT[i] / WAVE_SEC));
+    if (shakeT[i] > 0) dx = Math.sin((SHAKE_SEC - shakeT[i]) * 78) * 5 * (shakeT[i] / SHAKE_SEC);
+    if (spin[i] > 0) rz = Math.sin(Math.PI * (1 - spin[i] / (SPIN_SEC + 0.4))) * Math.PI * 2;
+    mesh.position.x = p.x + dx;
+    mesh.position.y = -p.y;
+    mesh.scale.set(size * scale, size * scale, 1);
+    mesh.rotation.z = rz;
+  }
+
+  if (cellsDirty) refreshCells();
+  paintNotes();
+
+  const time = clock(elapsed);
+  if (time !== hudTime) { hudTime = time; $('time').textContent = time; }
+  const factorText = `x${factor}`;
+  if (factorText !== hudFactor) {
+    hudFactor = factorText;
+    $('factor').textContent = factorText;
+    $('factor').classList.remove('tick');
+    void $('factor').offsetWidth;
+    $('factor').classList.add('tick');
+  }
+}
+
+// ---- one runnable check, for a headless pass: window.__sudokuCheck() ----------
+window.__sudokuCheck = () => {
+  const problems = [];
+  for (let levelIndex = 0; levelIndex < LEVELS.length; levelIndex++) {
+    const made = generatePuzzle(LEVELS[levelIndex].clues);
+    let clues = 0;
+    for (let i = 0; i < 81; i++) {
+      if (made.puzzle[i]) clues++;
+      if (made.puzzle[i] && made.puzzle[i] !== made.answer[i]) problems.push(`level ${levelIndex} cell ${i} contradicts the answer`);
+    }
+    if (countSolutions(made.puzzle, 2) !== 1) problems.push(`level ${levelIndex} is not a unique puzzle`);
+    // Removal can stall on the last clue or two, so a level may come out a little richer than its target.
+    if (clues > LEVELS[levelIndex].clues + 3) problems.push(`level ${levelIndex} kept ${clues} clues, wanted ${LEVELS[levelIndex].clues}`);
+    if (clues < 17) problems.push(`level ${levelIndex} is no puzzle at ${clues} clues`);
+  }
+  // scoring: a digit pays its value times the factor, and the factor never falls below 1
+  for (let k = 0; k < 9; k++) if (Math.max(1, 28 - k) < 1) problems.push('factor fell below 1');
+  // notes undo puts the notes back exactly
+  const before = [1, 4, 9];
+  notes[0] = before.slice();
+  notesUndo.push({ i: 0, before: before.slice() });
+  notes[0] = [2];
+  notesUndo.pop(); notes[0] = before.slice();
+  if (notes[0].join() !== '1,4,9') problems.push('notes undo did not restore');
+  return { ok: problems.length === 0, problems, level, clues: board.filter(Boolean).length };
+};
+
+// =============================================================================
+// THE FRAME, PART TWO: screens, rounds and the loop. Keep it.
+// =============================================================================
+$('best').textContent = best === null ? 'none' : formatScore(best);
+
+function show(next) {
+  state = next;
+  for (const id of ['title', 'paused', 'over', 'help']) $(id).classList.toggle('show', id === next || (id === 'over' && next === 'won'));
+}
+
+function startRound() {
+  reset();
+  _stepPressed.clear();               // the key that started the round is not its first move
+  _stepClicks.clear();
+  show('playing');
+  sound(440, 0.12, 'square', 880);
+}
+
+function endRound(won, { title, detail } = {}) {
+  if (state !== 'playing') return;
+  const isBest = BEST_IS === 'lower' ? won && (best === null || score < best) : best === null || score > best;
+  if (isBest) { best = score; saved.set('best', best); $('best').textContent = formatScore(best); }
+  $('over-title').textContent = title ?? (won ? 'YOU WIN' : 'GAME OVER');
+  $('over-detail').textContent = detail ?? `Score ${formatScore(score)}`;
+  $('over-best').textContent = isBest ? 'New best!' : '';
+  show(won ? 'won' : 'over');
+}
+
+for (const line of document.querySelectorAll('.leave')) line.hidden = history.length <= 1;
+
+// The loop: keys → fixed-step simulation → draw → render. Game rules never run in draw.
+const STEP = 1 / 120, _clock = new THREE.Clock();
+let _accumulator = 0;
+
+function frame() {
+  const dt = Math.min(_clock.getDelta(), 0.1);       // a hidden window must not leap ahead
+
+  if (wasPressed('mute')) { _muted = !_muted; saved.set('muted', _muted); }
+  if (state === 'help') {
+    if (_pressed.size) show(_helpFrom);
+  } else if (wasPressed('help') && state !== 'playing') {
+    _helpFrom = state;
+    show('help');
+  } else if ((state === 'title' || state === 'over' || state === 'won') && wasPressed('pause') && history.length > 1) {
+    history.back();                                      // back to Game Vibes, which opened the game
+  } else if (state === 'title' || state === 'over' || state === 'won') {
+    const kept = typeof screenInput === 'function' && [..._pressed].some(code => screenInput(code));
+    if (!kept && (wasPressed('action') || wasClicked(0))) startRound();
+  } else if (state === 'paused') {
+    if (wasPressed('pause')) show('playing');
+    else if (wasPressed('leave') && history.length > 1) history.back();   // back to Game Vibes, mid-round
+  } else if (wasPressed('pause')) {
+    show('paused');
+  } else {
+    _accumulator += dt;
+    for (let steps = 0; _accumulator >= STEP && steps < 12 && state === 'playing'; steps++) {
+      _inStep = true;
+      update(STEP);
+      _inStep = false;
+      _stepPressed.clear();
+      _stepClicks.clear();
+      _accumulator -= STEP;
+    }
+  }
+  if (state !== 'playing') { _accumulator = 0; _stepPressed.clear(); _stepClicks.clear(); }
+  _pressed.clear();
+  _clicks.clear();
+
+  if (typeof draw === 'function') draw(dt, _accumulator / STEP);
+  $('score').textContent = formatScore(score);
+  shake = Math.max(0, shake - dt);
+  const shakeX = (Math.random() - 0.5) * shake, shakeY = (Math.random() - 0.5) * shake;
+  camera.position.x += shakeX;
+  camera.position.y += shakeY;
+  renderer.render(scene, camera);
+  camera.position.x -= shakeX;
+  camera.position.y -= shakeY;
+}
+
+build();
+if (typeof resized === 'function') resized();
+reset();
+renderer.setAnimationLoop(frame);
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Sudoku</title>
+  <desc>A rounded tile with a nine cell grid on it, one cell filled in.</desc>
+  <rect width="256" height="256" rx="56" fill="#1b1e34"/>
+  <!-- Eight cells drawn, one filled: the grid with a number just placed. -->
+  <g fill="none" stroke="#c3cbea" stroke-width="9">
+    <rect x="42" y="42" width="44" height="44" rx="7"/>
+    <rect x="106" y="42" width="44" height="44" rx="7"/>
+    <rect x="170" y="42" width="44" height="44" rx="7"/>
+    <rect x="42" y="106" width="44" height="44" rx="7"/>
+    <rect x="170" y="106" width="44" height="44" rx="7"/>
+    <rect x="42" y="170" width="44" height="44" rx="7"/>
+    <rect x="106" y="170" width="44" height="44" rx="7"/>
+    <rect x="170" y="170" width="44" height="44" rx="7"/>
+  </g>
+  <rect x="106" y="106" width="44" height="44" rx="7" fill="#7aa2f7"/>
+</svg>
